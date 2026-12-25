@@ -11,18 +11,26 @@ on:
 env:
   GAMEDIR: ${{ github.event.inputs.gamedir || 'ssh' }}   # <- your mod folder name
   FREEVGUI_COMMIT: 73bfb46   # newer commits need a newer engine API than this hlsdk has
-  NDK_VERSION: 26.1.10909125
 
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack sources and apply the patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Get the SDK and apply the patch
         run: |
-          unzip -q hlsdk-portable-master.zip -d unpacked
-          mv unpacked/hlsdk-portable-master src
+          if [ -f hlsdk-portable-master.zip ]; then
+            unzip -q hlsdk-portable-master.zip -d unpacked
+            mv unpacked/hlsdk-portable-master src
+          else
+            git clone -q --depth=1 https://github.com/FWGS/hlsdk-portable.git src
+          fi
           unzip -oq ssh-patch-fixed.zip -d src
           rm -f 'src/dlls/='
 
@@ -30,4 +38,37 @@ jobs:
         run: |
           rm -rf src/freevgui
           git clone -q https://github.com/FWGS/freevgui.git src/freevgui
-          git -C src/freevgui
+          git -C src/freevgui checkout -q "$FREEVGUI_COMMIT"
+
+      - name: Set the mod folder name
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+          name = os.environ["GAMEDIR"]
+          if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+              sys.exit("Invalid mod folder name: " + name)
+
+          def patch(filename, pattern):
+              total = 0
+              for path in pathlib.Path("src/android").rglob(filename):
+                  text, n = re.subn(pattern, lambda m: m[1] + '"' + name + '"',
+                                    path.read_text())
+                  path.write_text(text)
+                  total += n
+              if not total:
+                  sys.exit("gamedir setting not found in " + filename)
+
+          patch("MainActivity.java", r'(putExtra\(\s*"gamedir"\s*,\s*)[^)]+?(?=\s*\))')
+          patch("AndroidManifest.xml",
+                r'(su\.xash\.engine\.gamedir"\s+android:value=)"[^"]*"')
+          PY
+
+      - name: Build the APK
+        working-directory: src/android
+        run: bash ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.GAMEDIR }}-apk
+          path: src/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
