@@ -1,0 +1,33 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      gamedir:
+        description: Mod folder name (next to "valve" on the phone)
+        default: ssh
+
+env:
+  GAMEDIR: ${{ github.event.inputs.gamedir || 'ssh' }}   # <- your mod folder name
+  FREEVGUI_COMMIT: 73bfb46   # newer commits need a newer engine API than this hlsdk has
+  NDK_VERSION: 26.1.10909125
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack sources and apply the patch
+        run: |
+          unzip -q hlsdk-portable-master.zip -d unpacked
+          mv unpacked/hlsdk-portable-master src
+          unzip -oq ssh-patch-fixed.zip -d src
+          rm -f 'src/dlls/='
+
+      - name: Get FreeVGUI
+        run: |
+          rm -rf src/freevgui
+          git clone -q https://github.com/FWGS/freevgui.git src/freevgui
+          git -C src/freevgui
